@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { isAgentActor } from '@/lib/actorLabel'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -470,7 +471,7 @@ export default function TaskDetailPage({ params }: { params: { id: string } }) {
                   {format(new Date(e.createdAt), 'MM.dd. HH:mm')}
                 </span>
                 <span className={`shrink-0 px-1.5 py-0 rounded-full font-medium ${
-                  e.actor === 'agent' || e.actor === 'mcp' ? 'bg-violet-100 text-violet-700'
+                  isAgentActor(e.actor) ? 'bg-violet-100 text-violet-700'
                   : e.actor === 'automation' ? 'bg-teal-100 text-teal-700'
                   : 'bg-gray-100 text-gray-500'
                 }`}>

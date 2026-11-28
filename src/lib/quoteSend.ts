@@ -8,6 +8,7 @@
  */
 
 import { prisma } from '@/lib/prisma'
+import { isAgentActor } from '@/lib/actorLabel'
 import { logTaskCreated } from '@/lib/taskEvents'
 
 /** Hány nap múlva kérdezzünk rá, ha nincs korábbi lejárat. */
@@ -58,7 +59,7 @@ export async function markQuoteSent(
         status:      'waiting',
         priority:    'medium',
         taskType:    'sales',
-        source:      actor === 'agent' ? 'agent' : 'human',
+        source:      isAgentActor(actor) ? 'agent' : 'human',
         waitingFor:  partner,
         followUpAt,
         dueDate:     followUpAt,
