@@ -37,6 +37,8 @@ import { convertQuoteToOrder, nextOrderNumber, nextQuoteNumber } from '@/lib/quo
 import { markQuoteSent } from '@/lib/quoteSend'
 import { priceForQuantity, checkItemsAgainstPriceList, type PriceDeviation } from '@/lib/pricing'
 import { registerFinanceTools } from '@/lib/finance/mcpTools'
+import { runAs, currentActor, agentLabel, type Identity } from '@/lib/actor'
+import { canUseTool, userPerms, agentPerms, hashKey, looksLikeAgentKey, emptyPerms } from '@/lib/access'
 
 export const dynamic = 'force-dynamic'
 
@@ -80,7 +82,7 @@ function annotationsFor(name: string) {
   }
 }
 
-function buildServer() {
+function buildServer(identity: Identity) {
   const server = new McpServer({ name: 'memini-crm', version: '2.0.0' })
 
   // Az annotációt egy helyen fűzzük hozzá minden regisztrációhoz, hogy ne
@@ -90,8 +92,13 @@ function buildServer() {
   const baseTool = server.tool.bind(server) as (...args: unknown[]) => unknown
   server.tool = ((...args: unknown[]) => {
     const [name, description, schema, cb] = args
-    if (args.length === 4 && typeof name === 'string') {
-      return baseTool(name, description, schema, annotationsFor(name), cb)
+    if (args.length === 4 && typeof name === 'string' && typeof cb === 'function') {
+      // Jogosultság: amihez a hívónak nincs joga, azt nem is regisztráljuk — a kliens
+      // meg sem látja a toolt. (A handler-ben nincs külön ellenőrzés, ezért ez az egyetlen kapu.)
+      if (!canUseTool(identity.perms, name)) return undefined
+      // A handler az azonosított szereplő nevében fut: a mélyebb rétegek a currentActor()-t kapják.
+      const wrapped = (...a: unknown[]) => runAs(identity, () => (cb as (...x: unknown[]) => unknown)(...a))
+      return baseTool(name, description, schema, annotationsFor(name), wrapped)
     }
     return baseTool(...args)
   }) as typeof server.tool
@@ -430,7 +437,7 @@ function buildServer() {
         data: { ...body, lifecycle: lifecycle || 'prospect' },
       })
       await prisma.lifecycleEvent.create({
-        data: { companyId: data.id, fromState: null, toState: data.lifecycle, source: 'mcp', actor: 'Arthur' },
+        data: { companyId: data.id, fromState: null, toState: data.lifecycle, source: 'mcp', actor: currentActor() },
       })
       return { content: [{ type: 'text', text: `Cég létrehozva: ${data.name} (${data.id}) — ${LIFECYCLE_LABELS[data.lifecycle as LifecycleState] ?? data.lifecycle}` }] }
     }
@@ -474,7 +481,7 @@ function buildServer() {
     },
     async ({ id, lifecycle, reason }) => {
       try {
-        const result = await transitionCompany({ companyId: id, to: lifecycle, reason, source: 'mcp', actor: 'Arthur' })
+        const result = await transitionCompany({ companyId: id, to: lifecycle, reason, source: 'mcp', actor: currentActor() })
         if (!result.changed) {
           return { content: [{ type: 'text', text: `A cég már ${LIFECYCLE_LABELS[lifecycle]} állapotban van — nincs teendő.` }] }
         }
@@ -499,7 +506,7 @@ function buildServer() {
       const wasPartner = !!company.firstOrderDate || company.lifecycle === 'partner' || company.lifecycle === 'inactive'
       const target: LifecycleState = wasPartner ? 'lost_partner' : 'lost_lead'
       try {
-        const result = await transitionCompany({ companyId: id, to: target, reason, source: 'mcp', actor: 'Arthur' })
+        const result = await transitionCompany({ companyId: id, to: target, reason, source: 'mcp', actor: currentActor() })
         return { content: [{ type: 'text', text: `Temetőbe helyezve: ${result.company.name} → ${LIFECYCLE_LABELS[target]}\nIndok: ${reason}` }] }
       } catch (e) {
         if (e instanceof LifecycleError) return { content: [{ type: 'text', text: `Nem sikerült: ${e.message}` }], isError: true }
@@ -518,7 +525,7 @@ function buildServer() {
     },
     async ({ id, lifecycle, note }) => {
       try {
-        const result = await transitionCompany({ companyId: id, to: lifecycle, reason: note, source: 'mcp', actor: 'Arthur' })
+        const result = await transitionCompany({ companyId: id, to: lifecycle, reason: note, source: 'mcp', actor: currentActor() })
         return { content: [{ type: 'text', text: `Visszahozva a temetőből: ${result.company.name} → ${LIFECYCLE_LABELS[lifecycle]}` }] }
       } catch (e) {
         if (e instanceof LifecycleError) return { content: [{ type: 'text', text: `Nem sikerült: ${e.message}` }], isError: true }
@@ -1073,7 +1080,7 @@ function buildServer() {
 
       // Partnerré az első rendelés tesz — ha Arthur rögzít rendelést egy
       // lead-cégre, az automatikusan átlép partnerbe (naplózva, source: mcp).
-      await promoteToPartnerIfNeeded(order.companyId, 'mcp', 'Arthur')
+      await promoteToPartnerIfNeeded(order.companyId, 'mcp', currentActor())
 
       return { content: [{ type: 'text', text: `Megrendelés létrehozva: ${order.number}\n${JSON.stringify(order, null, 2)}` }] }
     }
@@ -1414,7 +1421,7 @@ function buildServer() {
       followUpDays:  z.number().positive().optional().describe('Hány nap múlva kérdezzünk rá (alapértelmezett: 7). Ha az ajánlat hamarabb lejár, a lejárat dátuma lesz.'),
     },
     async ({ id, followUpDays }) => {
-      const result = await markQuoteSent(id, 'agent', followUpDays)
+      const result = await markQuoteSent(id, currentActor(), followUpDays)
 
       if (!result.ok) {
         if (result.reason === 'not_found') {
@@ -1724,7 +1731,7 @@ function buildServer() {
           subtasks: true,
         },
       })
-      await logTaskCreated(data.id, 'agent')
+      await logTaskCreated(data.id, currentActor())
       return { content: [{ type: 'text', text: `Feladat létrehozva: ${data.title} (${data.id})${data.goal ? ` — cél: ${data.goal.title}` : ''}` }] }
     }
   )
@@ -1785,7 +1792,7 @@ function buildServer() {
               : {}),
         },
       })
-      await logTaskDiff(id, 'agent', before, data)
+      await logTaskDiff(id, currentActor(), before, data)
       return { content: [{ type: 'text', text: `Feladat frissítve: ${data.title} → ${data.status}` }] }
     }
   )
@@ -1801,7 +1808,7 @@ function buildServer() {
       const before = await prisma.task.findUnique({ where: { id }, select: { title: true, status: true } })
       if (!before) return { content: [{ type: 'text', text: 'Feladat nem található.' }] }
       const data = await prisma.task.update({ where: { id }, data: { status: 'cancelled' } })
-      await logTaskEvent(id, 'agent', 'archived', 'status', before.status, reason ? `cancelled (${reason})` : 'cancelled')
+      await logTaskEvent(id, currentActor(), 'archived', 'status', before.status, reason ? `cancelled (${reason})` : 'cancelled')
       return { content: [{ type: 'text', text: `Feladat archiválva: ${data.title}` }] }
     }
   )
@@ -2901,7 +2908,7 @@ function buildServer() {
         },
         include: { theme: { select: { title: true } } },
       })
-      await logPieceCreated(piece.id, 'agent', body.parentPieceId ? 'derived' : 'created')
+      await logPieceCreated(piece.id, currentActor(), body.parentPieceId ? 'derived' : 'created')
       return { content: [{ type: 'text', text: `Tartalom létrehozva: ${piece.title} (${piece.channel}) — ID: ${piece.id}` }] }
     }
   )
@@ -2935,7 +2942,7 @@ function buildServer() {
       if (focused !== undefined) upd.focused = focused
       if (scheduledFor !== undefined) upd.scheduledFor = scheduledFor ? new Date(scheduledFor) : null
       const data = await prisma.contentPiece.update({ where: { id }, data: upd })
-      await logPieceDiff(id, 'agent', before, data)
+      await logPieceDiff(id, currentActor(), before, data)
       return { content: [{ type: 'text', text: `Tartalom frissítve: ${data.title} → ${data.status}` }] }
     }
   )
@@ -2954,7 +2961,7 @@ function buildServer() {
         where: { id },
         data: { scheduledFor: new Date(date), status: before.status === 'draft' ? 'scheduled' : before.status },
       })
-      await logPieceDiff(id, 'agent', before, data)
+      await logPieceDiff(id, currentActor(), before, data)
       return { content: [{ type: 'text', text: `Tartalom ütemezve: ${data.title} → ${date}` }] }
     }
   )
@@ -2967,7 +2974,7 @@ function buildServer() {
       const before = await prisma.contentPiece.findUnique({ where: { id }, select: { title: true, status: true } })
       if (!before) return { content: [{ type: 'text', text: 'Tartalom nem található.' }] }
       await prisma.contentPiece.update({ where: { id }, data: { status: 'archived' } })
-      await logPieceEvent(id, 'agent', 'archived', 'status', before.status, reason ? `archived (${reason})` : 'archived')
+      await logPieceEvent(id, currentActor(), 'archived', 'status', before.status, reason ? `archived (${reason})` : 'archived')
       return { content: [{ type: 'text', text: `Tartalom archiválva: ${before.title}` }] }
     }
   )
@@ -2992,7 +2999,7 @@ function buildServer() {
         if (altDe || altHu || altEn) {
           await prisma.contentImage.update({ where: { id: img.id }, data: { altDe: altDe || null, altHu: altHu || null, altEn: altEn || null } })
         }
-        await logPieceEvent(pieceId, 'agent', 'image_added', 'image', null, `${Math.round(img.bytes / 1024)} KB WebP`)
+        await logPieceEvent(pieceId, currentActor(), 'image_added', 'image', null, `${Math.round(img.bytes / 1024)} KB WebP`)
         return { content: [{ type: 'text', text: `Kép hozzáadva és WebP-be konvertálva (${img.width}×${img.height}, ${Math.round(img.bytes / 1024)} KB) — ID: ${img.id}` }] }
       } catch (e) {
         return { content: [{ type: 'text', text: `Kép hozzáadása sikertelen: ${e instanceof Error ? e.message : 'ismeretlen hiba'}` }] }
@@ -3204,7 +3211,7 @@ function buildServer() {
       const draft = await prisma.emailDraft.create({
         data: {
           threadId, companyId: thread.companyId, contactId: thread.contactId,
-          subject, bodyText, source: 'agent', status: 'draft', createdBy: 'agent',
+          subject, bodyText, source: 'agent', status: 'draft', createdBy: currentActor(),
         },
         select: { id: true },
       })
@@ -3810,23 +3817,50 @@ function unauthorized(message: string): Response {
   })
 }
 
-function checkAuth(request: NextRequest): Response | null {
-  const secret = process.env.MCP_SECRET
-  // ZÁRVA BUKÁS: ha nincs kulcs beállítva, TAGADUNK — nem nyitunk meg mindent.
-  // Korábban a hiányzó kulcs mindenkit beengedett; egy elgépelt vagy törölt
-  // Vercel-env így teljesen nyitottá tette a 120+ tool-os felületet.
-  if (!secret) {
-    return unauthorized('MCP hozzáférés letiltva: a szerveren nincs MCP_SECRET beállítva.')
-  }
-  // Kulcs elfogadása fejlécből (x-api-key / Authorization: Bearer) VAGY query-ből (?key=).
-  // A query-paraméter azért kell, mert egyes MCP-kliensek (pl. ChatGPT-app connector)
-  // nem küldenek egyedi fejlécet.
+/**
+ * Azonosítás. Két kulcsfajta él egymás mellett:
+ *  1. egyedi ágens-kulcs (`mk_…`): saját név, tulajdonos, jogok, lejárat, visszavonás;
+ *  2. a régi közös MCP_SECRET — átmenetileg marad, "Arthur" néven, teljes joggal.
+ * A kulcs jöhet fejlécből (x-api-key / Authorization: Bearer) vagy ?key= query-ből;
+ * az ágens-kulcsnál a query csak akkor, ha a kulcs kifejezetten engedélyezi.
+ */
+async function resolveIdentity(request: NextRequest): Promise<Identity | Response> {
   const bearer = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
-  const key = request.headers.get('x-api-key') || bearer || request.nextUrl.searchParams.get('key')
-  if (!key || key.length !== secret.length || !timingSafeEqual(key, secret)) {
-    return unauthorized('Unauthorized')
+  const headerKey = request.headers.get('x-api-key') || bearer || null
+  const queryKey = request.nextUrl.searchParams.get('key')
+  const key = headerKey || queryKey
+  if (!key) return unauthorized('Unauthorized')
+  const viaQuery = !headerKey && !!queryKey
+
+  if (looksLikeAgentKey(key)) {
+    const row = await prisma.agentKey.findUnique({ where: { keyHash: hashKey(key) }, include: { owner: true } })
+    const now = new Date()
+    if (!row || row.revokedAt || (row.expiresAt && row.expiresAt <= now) || !row.owner.active) {
+      return unauthorized('Unauthorized')
+    }
+    if (viaQuery && !row.allowQueryKey) return unauthorized('Ez a kulcs nem használható URL-paraméterként.')
+    // Használat-követés; ne lassítsa a kérést és ne bukjon el miatta (percenként elég egyszer).
+    if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() > 60_000) {
+      prisma.agentKey.update({ where: { id: row.id }, data: { lastUsedAt: now, useCount: { increment: 1 } } }).catch(() => {})
+    }
+    const owner = userPerms(row.owner.role, row.owner.permissions)
+    return {
+      kind: 'agent',
+      label: agentLabel(row.name, row.owner.name),
+      userId: row.ownerId,
+      keyId: row.id,
+      keyName: row.name,
+      ownerName: row.owner.name,
+      perms: agentPerms(owner, row.permissions, row.readOnly),
+    }
   }
-  return null
+
+  const secret = process.env.MCP_SECRET
+  // ZÁRVA BUKÁS: ha nincs kulcs beállítva, a régi közös kulcs sem enged be senkit.
+  if (secret && key.length === secret.length && timingSafeEqual(key, secret)) {
+    return { kind: 'legacy', label: 'Arthur', perms: emptyPerms('write') }
+  }
+  return unauthorized('Unauthorized')
 }
 
 /** Konstans idejű összehasonlítás — ne áruljuk el a kulcsot a válaszidőből. */
@@ -3836,11 +3870,11 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0
 }
 
-export async function POST(request: NextRequest) {
-  const authError = checkAuth(request)
-  if (authError) return authError
+async function handle(request: NextRequest) {
+  const who = await resolveIdentity(request)
+  if (who instanceof Response) return who
 
-  const server = buildServer()
+  const server = buildServer(who)
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -3849,15 +3883,5 @@ export async function POST(request: NextRequest) {
   return transport.handleRequest(request)
 }
 
-export async function GET(request: NextRequest) {
-  const authError = checkAuth(request)
-  if (authError) return authError
-
-  const server = buildServer()
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  })
-  await server.connect(transport)
-  return transport.handleRequest(request)
-}
+export const POST = handle
+export const GET = handle

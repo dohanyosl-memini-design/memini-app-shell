@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { currentActor } from '@/lib/actor'
 import { z } from 'zod'
 import { DOC_KINDS } from './prepare'
 import type { RawDocInput } from './prepare'
@@ -6,7 +7,6 @@ import { recordDocuments, getDocument, listDocuments, getBatchStatus, listImport
 import { approveDocumentDelegated, approveBatchDelegated, listGrants } from './grants'
 import { correctDocument, type Patch } from './review'
 
-const ACTOR = 'Arthur'
 
 const text = (data: unknown, isError = false) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
@@ -67,7 +67,7 @@ export function registerFinanceTools(server: McpServer) {
     },
     async (i) => {
       try {
-        const report = await recordDocuments(i.documents as RawDocInput[], { actor: ACTOR, batch: i.batch ?? null })
+        const report = await recordDocuments(i.documents as RawDocInput[], { actor: currentActor(), batch: i.batch ?? null })
         return text(report, report.status === 'failed')
       } catch (e) {
         return fail('Az import nem sikerült', e)
@@ -143,7 +143,7 @@ export function registerFinanceTools(server: McpServer) {
     },
     async ({ document_id, waive_original_reason }) => {
       try {
-        const r = await approveDocumentDelegated(document_id, { actor: ACTOR, waiveReason: waive_original_reason })
+        const r = await approveDocumentDelegated(document_id, { actor: currentActor(), waiveReason: waive_original_reason })
         return text(r, !r.ok)
       } catch (e) { return fail('A jóváhagyás nem sikerült', e) }
     },
@@ -158,7 +158,7 @@ export function registerFinanceTools(server: McpServer) {
     },
     async ({ batch_id, waive_original_reason }) => {
       try {
-        const r = await approveBatchDelegated(batch_id, { actor: ACTOR, waiveReason: waive_original_reason })
+        const r = await approveBatchDelegated(batch_id, { actor: currentActor(), waiveReason: waive_original_reason })
         return text(r, !r.ok)
       } catch (e) { return fail('A jóváhagyás nem sikerült', e) }
     },
@@ -183,7 +183,7 @@ export function registerFinanceTools(server: McpServer) {
         for (const [k, v] of Object.entries(fields)) if (v !== undefined) patch[k] = v as string | number
         for (const k of clear_fields ?? []) patch[k] = null
         if (Object.keys(patch).length === 0) return text({ status: 'failed', error: 'Nincs megadott módosítás.' }, true)
-        const r = await correctDocument(document_id, patch as Patch, ACTOR)
+        const r = await correctDocument(document_id, patch as Patch, currentActor())
         return r.ok ? text({ status: 'success', changed: r.changed, document: r.document, note: 'A javított tétel emberi jóváhagyásra vár.' }) : text({ status: 'failed', code: r.code, error: r.message }, true)
       } catch (e) { return fail('A javítás nem sikerült', e) }
     },

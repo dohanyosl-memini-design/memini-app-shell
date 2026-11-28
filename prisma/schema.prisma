@@ -25,6 +25,34 @@ model User {
   // Kihelyezett eszközök: ki adta ki / ki vette vissza (ember, sosem Arthur)
   assetIssued   AssetPlacement[] @relation("AssetIssued")
   assetClosed   AssetPlacement[] @relation("AssetClosed")
+  // Területenkénti jogosultság: {"crm":"write","finance":"none",...} — szint: none | read | write.
+  // null = szerepkör szerinti alapértelmezés (admin: mindenhez írás; user: lásd lib/access.ts).
+  // A felhasználó ágens-kulcsai SOHA nem kaphatnak ennél többet.
+  permissions   Json?
+  agentKeys     AgentKey[]
+}
+
+// Ágens-kulcs: egy külső MCP-kliens (pl. egy ember GPT-je, Merlin) saját, külön
+// visszavonható belépője. Mindig egy emberhez (owner) tartozik, és annak jogait
+// kapja — legfeljebb szűkítve. A kulcs értékét sosem tároljuk, csak a SHA-256 hash-ét.
+model AgentKey {
+  id            String    @id @default(cuid())
+  name          String    // ez kerül a naplóba, pl. "Gabi GPT"
+  ownerId       String
+  owner         User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  keyHash       String    @unique
+  keyPrefix     String    // megjelenítéshez (az első néhány karakter), pl. "mk_a1b2c3d4"
+  permissions   Json?     // szűkítés a tulajdonos jogaihoz képest; null = a tulajdonos jogai
+  readOnly      Boolean   @default(false)
+  allowQueryKey Boolean   @default(false) // ?key= az URL-ben (ChatGPT-connector) — csak ha kell
+  expiresAt     DateTime?
+  revokedAt     DateTime?
+  lastUsedAt    DateTime?
+  useCount      Int       @default(0)
+  createdById   String?
+  createdAt     DateTime  @default(now())
+
+  @@index([ownerId])
 }
 
 model Contact {

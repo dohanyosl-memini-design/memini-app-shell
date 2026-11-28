@@ -6,6 +6,7 @@ import { KeyRound, CheckCircle2, AlertCircle, Trash2, Plus, Edit2, ChevronUp, Ch
 import EmailSequenceTemplateSection from '@/components/EmailSequenceTemplateSection'
 import AssetCatalogSection from '@/components/AssetCatalogSection'
 import AssetContractTemplateSection from '@/components/AssetContractTemplateSection'
+import AccessSection from '@/components/AccessSection'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -812,10 +813,12 @@ function EszkozokTab() {
 
 // ─── Main Settings Page ────────────────────────────────────────────────────────
 
-type SettingsTab = 'password' | 'kommunikacio' | 'eszkozok'
+type SettingsTab = 'password' | 'kommunikacio' | 'eszkozok' | 'hozzaferes'
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('password')
+  const { data: session } = useSession()
+  const isAdmin = (session?.user as { role?: string } | undefined)?.role === 'admin'
 
   return (
     <div className="p-4 md:p-6 max-w-5xl">
@@ -826,6 +829,7 @@ export default function SettingsPage() {
           { key: 'password', label: '🔑 Fiók' },
           { key: 'kommunikacio', label: '✉️ Kommunikáció' },
           { key: 'eszkozok', label: '📦 Eszközök' },
+          ...(isAdmin ? [{ key: 'hozzaferes', label: '🤖 Hozzáférések' } as const] : []),
         ] as const).map(({ key, label }) => (
           <button
             key={key}
@@ -842,6 +846,7 @@ export default function SettingsPage() {
       {activeTab === 'password' && <PasswordTab />}
       {activeTab === 'kommunikacio' && <KommunikacioTab />}
       {activeTab === 'eszkozok' && <EszkozokTab />}
+      {activeTab === 'hozzaferes' && isAdmin && <AccessSection />}
     </div>
   )
 }

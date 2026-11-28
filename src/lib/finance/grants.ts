@@ -8,6 +8,7 @@ import type { PrismaClient, FinancialDocument, ApprovalGrant } from '@prisma/cli
 import { prisma } from '@/lib/prisma'
 import type { Issue } from './validate'
 import { reviewDocument, MIN_NOTE } from './review'
+import { AGENT_MARK } from '@/lib/actorLabel'
 
 /** Az ügynök-azonosítók: az általuk javított tétel nem hagyható jóvá delegálással. */
 export const AGENT_ACTORS = ['Arthur']
@@ -109,7 +110,7 @@ export interface DelegatedItem {
 
 async function approveOne(doc: FinancialDocument, grant: ApprovalGrant, actor: string, waiveReason: string | undefined, db: PrismaClient): Promise<DelegatedItem> {
   const base = { documentId: doc.id, externalNumber: doc.externalNumber }
-  const corrected = await db.financialDocumentEvent.count({ where: { documentId: doc.id, action: 'corrected', actor: { in: AGENT_ACTORS } } })
+  const corrected = await db.financialDocumentEvent.count({ where: { documentId: doc.id, action: 'corrected', OR: [{ actor: { in: AGENT_ACTORS } }, { actor: { contains: AGENT_MARK } }] } })
   const e = eligibility(doc, grant, { agentCorrected: corrected > 0, waiveReason })
   if (!e.ok) return { ...base, outcome: 'left_for_human', reasons: [e.reason] }
   try {

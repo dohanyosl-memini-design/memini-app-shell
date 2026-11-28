@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
+import { isAgentActor } from '@/lib/actorLabel'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -250,7 +251,7 @@ export default function PieceEditorPage({ params }: { params: { id: string } }) 
             {piece.events.slice(0, 20).map(e => (
               <div key={e.id} className="flex items-center gap-2.5 text-xs">
                 <span className="text-gray-400 w-[92px] font-mono shrink-0">{new Date(e.createdAt).toLocaleString('hu-HU', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-                <span className={`shrink-0 px-1.5 py-0 rounded-full font-medium ${e.actor === 'agent' ? 'bg-violet-100 text-violet-700' : 'bg-gray-100 text-gray-500'}`}>{e.actor}</span>
+                <span className={`shrink-0 px-1.5 py-0 rounded-full font-medium ${isAgentActor(e.actor) ? 'bg-violet-100 text-violet-700' : 'bg-gray-100 text-gray-500'}`}>{e.actor}</span>
                 <span className="text-gray-600">{e.action}{e.field ? ` · ${e.field}` : ''}</span>
               </div>
             ))}
